@@ -15,7 +15,7 @@ namespace Coflnet.Sky.Commands
             {
                 try
                 {
-                    DateTime until = await DiHandler.ServiceProvider.GetService<PremiumService>().ExpiresWhen(data.UserId);
+                    DateTime until = await DiHandler.ServiceProvider.GetService<PremiumService>().ExpiresWhen(data.UserId, includeVerifiedAccounts: true);
                     if (until > DateTime.Now)
                     {
                         await data.SendBack(data.Create("premiumExpiration", until));

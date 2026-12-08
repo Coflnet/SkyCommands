@@ -134,7 +134,7 @@ namespace Coflnet.Sky.Commands
         /// </summary>
         public Task<AccountTier> UserAccountTier()
         {
-            return ResolveAccountTier(userId => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<PremiumService>(DiHandler.ServiceProvider).GetCurrentTier(userId));
+            return ResolveAccountTier(userId => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<PremiumService>(DiHandler.ServiceProvider).GetCurrentTier(userId, includeVerifiedAccounts: true));
         }
 
         /// <summary>
@@ -239,7 +239,7 @@ namespace Coflnet.Sky.Commands
         /// </summary>
         public static Task<(AccountTier?, DateTime)> FetchCurrentTier(int userId)
         {
-            return TierCache.Fetch(userId, id => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<PremiumService>(DiHandler.ServiceProvider).GetCurrentTier(id));
+            return TierCache.Fetch(userId, id => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<PremiumService>(DiHandler.ServiceProvider).GetCurrentTier(id, includeVerifiedAccounts: true));
         }
 
         public string McName { get => null; set => throw new NotImplementedException(); }

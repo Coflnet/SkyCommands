@@ -20,7 +20,7 @@ namespace Coflnet.Sky.Commands
 
             if (subscriptions.Count() >= 3)
             {
-                var hasPremium = await DiHandler.ServiceProvider.GetService<PremiumService>().HasPremium(data.UserId);
+                var hasPremium = await DiHandler.ServiceProvider.GetService<PremiumService>().HasPremium(data.UserId, includeVerifiedAccounts: true);
                 if (!hasPremium)
                     throw new NoPremiumException("Nonpremium users can only have 3 subscriptions");
             }
