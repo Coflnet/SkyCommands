@@ -111,6 +111,55 @@ namespace Coflnet.Sky.Commands.Services
             api.Verify(client => client.ItemsGetAsync(0, It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PublishedPackReplacesPaperEvenWithStaleItemMetadata(bool vanilla)
+        {
+            const string tag = "SOGGY_SKULL";
+            const string paper = SkycryptBase + "/api/item/PAPER";
+            const string packed = "https://static.coflnet.com/sky/icons/" + tag;
+            var api = new Mock<IItemsApi>(MockBehavior.Strict);
+            api.Setup(client => client.ItemsGetAsync(0, It.IsAny<CancellationToken>())).ReturnsAsync(new List<Item>());
+            api.Setup(client => client.ItemItemTagGetWithHttpInfoAsync(tag, true, 0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ApiResponse<Item>(HttpStatusCode.OK, new Item { Tag = tag, IconUrl = paper }));
+            bool published = false;
+            using var proxy = Proxy(source => source == paper || (source == packed && published)
+                ? ImageResponse() : ImageResponse(HttpStatusCode.NotFound));
+            var service = new PreviewService(new ConfigurationBuilder().Build(), api.Object, proxy);
+
+            var fallback = await service.GetItemPreview(tag, vanilla);
+            Assert.That(fallback.ImageUrl, Is.EqualTo(paper));
+            Assert.That(IconResolver.GetCachePolicy(fallback, false), Is.EqualTo(("public,max-age=300", TimeSpan.FromMinutes(5))));
+
+            published = true;
+            var replacement = await service.GetItemPreview(tag, vanilla);
+            Assert.That(replacement.ImageUrl, Is.EqualTo(packed));
+            Assert.That(IconResolver.GetCachePolicy(replacement, false),
+                Is.EqualTo(("public,max-age=31536000", TimeSpan.FromDays(0.1))));
+        }
+
+        [Test]
+        public async Task KnownPaperItemChecksPackBeforeSuccessfulMirror()
+        {
+            const string tag = "SOGGY_SKULL";
+            const string packed = "https://static.coflnet.com/sky/icons/" + tag;
+            var api = new Mock<IItemsApi>(MockBehavior.Strict);
+            api.Setup(client => client.ItemsGetAsync(0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<Item> { new() { Tag = tag, MinecraftType = "PAPER" } });
+            bool published = false;
+            using var proxy = Proxy(source => source == packed && !published ? GifResponse() : ImageResponse());
+            var service = new PreviewService(new ConfigurationBuilder().Build(), api.Object, proxy);
+
+            var fallback = await service.GetItemPreview(tag, false);
+            Assert.That(fallback.ImageUrl, Is.EqualTo(SkycryptBase + "/api/item/" + tag));
+            Assert.That(fallback.IsPaperFallback, Is.True);
+
+            published = true;
+            var replacement = await service.GetItemPreview(tag, false);
+            Assert.That(replacement.ImageUrl, Is.EqualTo(packed));
+            Assert.That(replacement.IsPaperFallback, Is.False);
+        }
+
         private static RestClient Proxy(Func<string, HttpResponseMessage> respond) =>
             new(new HttpClient(new ProxyHandler(respond)) { BaseAddress = new Uri("http://imgproxy") }, disposeHttpClient: true);
 

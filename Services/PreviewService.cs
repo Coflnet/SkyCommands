@@ -20,9 +20,10 @@ namespace Coflnet.Sky.Commands.Services
         private RestClient hypixelClient;
         private IConfiguration config;
         private readonly IItemsApi itemsApi;
-        private readonly object animatedIconsLock = new();
-        private Task<Dictionary<string, Uri>> animatedIcons = Task.FromResult(new Dictionary<string, Uri>());
-        private DateTimeOffset refreshAnimatedIconsAt;
+        private readonly record struct CatalogIcon(Uri Animation, bool UsesPaper);
+        private readonly object catalogIconsLock = new();
+        private Task<Dictionary<string, CatalogIcon>> catalogIcons = Task.FromResult(new Dictionary<string, CatalogIcon>());
+        private DateTimeOffset refreshCatalogIconsAt;
         /// <summary>
         /// Maps old 1.8 Minecraft material names to their modern 1.21 equivalents.
         /// Some materials returned by the Hypixel API no longer exist in newer versions.
@@ -107,9 +108,10 @@ namespace Coflnet.Sky.Commands.Services
             if (tag.StartsWith("ENCHANTMENT_"))
                 tag = "ENCHANTED_BOOK";
 
-            var animatedUrl = isVanilla ? null : await GetAnimatedIconUrl(tag);
-            if (animatedUrl != null && await TryGetAnimatedPreview(tag, animatedUrl, size) is { } animated)
-                return animated;
+            var catalogIcon = isVanilla ? default : await GetCatalogIcon(tag);
+            var preferredUrl = catalogIcon.Animation ?? (catalogIcon.UsesPaper ? StaticPackIcon(tag) : null);
+            if (preferredUrl != null && await TryGetPackPreview(tag, preferredUrl, size) is { } packed)
+                return packed;
 
             var request = new RestRequest("/api/item/{tag}").AddUrlSegment("tag", tag);
 
@@ -135,8 +137,8 @@ namespace Coflnet.Sky.Commands.Services
                     Console.WriteLine($"failed to load item details for {tag} from api");
                 }
                 var url = details?.IconUrl;
-                // The preferred animation already failed validation. Try the existing material or head fallback.
-                if (animatedUrl != null && animatedUrl == GetOfficialAnimatedIcon(url))
+                // The preferred pack icon already failed validation. Try the existing material or head fallback.
+                if (preferredUrl != null && Uri.TryCreate(url, UriKind.Absolute, out var storedUrl) && preferredUrl == storedUrl)
                     url = null;
                 // whether url was (already) resolved via GetIconUrl - guards the retry below from
                 // looping back into the same call.
@@ -251,47 +253,73 @@ namespace Coflnet.Sky.Commands.Services
                 Console.WriteLine($"response for {tag} {response.StatusCode} {response.RawBytes?.Length} {hash} {url}");
             }
 
+            bool usesPaper = catalogIcon.UsesPaper || details?.MinecraftType == "PAPER";
+            bool isPaperFallback = tag != "PAPER" && (IsPaperSource(uri) || usesPaper
+                && uri != StaticPackIcon(tag) && GetOfficialAnimatedIcon(uri.AbsoluteUri) == null);
+            if (isPaperFallback)
+            {
+                // A static pack icon can already be published while the item API still lists paper.
+                var packUrl = StaticPackIcon(tag);
+                if (packUrl != preferredUrl && await TryGetPackPreview(tag, packUrl, size) is { } published)
+                {
+                    published.Name = details?.Name;
+                    return published;
+                }
+            }
             return new Preview()
             {
                 Id = tag,
                 Image = response?.RawBytes == null ? null : Convert.ToBase64String(response.RawBytes),
                 ImageUrl = uri?.ToString(),
                 Name = details?.Name,
+                IsPaperFallback = isPaperFallback,
                 MimeType = response?.ContentType
             };
         }
 
-        private async Task<Uri> GetAnimatedIconUrl(string tag)
+        private static Uri StaticPackIcon(string tag) => new($"https://static.coflnet.com/sky/icons/{Uri.EscapeDataString(tag)}");
+
+        private static bool IsPaperSource(Uri uri) =>
+            uri.AbsolutePath.EndsWith("/api/item/PAPER", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.EndsWith("/static/icon/PAPER", StringComparison.OrdinalIgnoreCase);
+
+        private async Task<CatalogIcon> GetCatalogIcon(string tag)
         {
-            Task<Dictionary<string, Uri>> snapshot;
-            lock (animatedIconsLock)
+            Task<Dictionary<string, CatalogIcon>> snapshot;
+            lock (catalogIconsLock)
             {
                 var now = DateTimeOffset.UtcNow;
-                if (animatedIcons.IsCompleted && now >= refreshAnimatedIconsAt)
+                if (catalogIcons.IsCompleted && now >= refreshCatalogIconsAt)
                 {
-                    refreshAnimatedIconsAt = now.AddMinutes(5);
-                    animatedIcons = RefreshAnimatedIcons(animatedIcons.GetAwaiter().GetResult());
+                    refreshCatalogIconsAt = now.AddMinutes(5);
+                    catalogIcons = RefreshCatalogIcons(catalogIcons.GetAwaiter().GetResult());
                 }
-                snapshot = animatedIcons;
+                snapshot = catalogIcons;
             }
             return (await snapshot).GetValueOrDefault(tag);
         }
 
-        private async Task<Dictionary<string, Uri>> RefreshAnimatedIcons(Dictionary<string, Uri> previous)
+        private async Task<Dictionary<string, CatalogIcon>> RefreshCatalogIcons(Dictionary<string, CatalogIcon> previous)
         {
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 var items = await itemsApi.ItemsGetAsync(cancellationToken: timeout.Token);
-                var urls = new Dictionary<string, Uri>();
+                var urls = new Dictionary<string, CatalogIcon>();
                 foreach (var item in items)
-                    if (!string.IsNullOrEmpty(item?.Tag) && GetOfficialAnimatedIcon(item.IconUrl) is { } url)
-                        urls[item.Tag] = url;
+                {
+                    if (string.IsNullOrEmpty(item?.Tag))
+                        continue;
+                    bool usesPaper = item.MinecraftType == "PAPER" && item.Tag != "PAPER";
+                    var url = GetOfficialAnimatedIcon(item.IconUrl);
+                    if (usesPaper || url != null)
+                        urls[item.Tag] = new CatalogIcon(url, usesPaper);
+                }
                 return urls;
             }
             catch (Exception exception)
             {
-                Console.WriteLine($"Failed to refresh animated item icons: {exception.Message}");
+                Console.WriteLine($"Failed to refresh item icons: {exception.Message}");
                 return previous;
             }
         }
@@ -302,12 +330,17 @@ namespace Coflnet.Sky.Commands.Services
             && uri.AbsolutePath.StartsWith("/sky/icons/", StringComparison.Ordinal) && uri.Segments.Length == 4
             && uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? uri : null;
 
-        private async Task<Preview> TryGetAnimatedPreview(string tag, Uri url, int size)
+        private async Task<Preview> TryGetPackPreview(string tag, Uri url, int size)
         {
             var response = await GetProxied(url, size);
-            if (response.StatusCode != System.Net.HttpStatusCode.OK || response.RawBytes is not { Length: > 36 } bytes
-                || !string.Equals(response.ContentType, "image/gif", StringComparison.OrdinalIgnoreCase)
-                || !(bytes.AsSpan().StartsWith("GIF89a"u8) || bytes.AsSpan().StartsWith("GIF87a"u8)))
+            if (response.StatusCode != System.Net.HttpStatusCode.OK || response.RawBytes is not { Length: > 36 } bytes)
+                return null;
+            bool valid = url.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
+                ? string.Equals(response.ContentType, "image/gif", StringComparison.OrdinalIgnoreCase)
+                    && (bytes.AsSpan().StartsWith("GIF89a"u8) || bytes.AsSpan().StartsWith("GIF87a"u8))
+                : string.Equals(response.ContentType, "image/png", StringComparison.OrdinalIgnoreCase)
+                    && bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10]);
+            if (!valid)
                 return null;
 
             return new Preview
@@ -533,6 +566,8 @@ namespace Coflnet.Sky.Commands.Services
         [DataContract]
         public class Preview
         {
+            internal const int PaperFallbackCacheSeconds = 5 * 60;
+            internal bool IsPaperFallback;
             [DataMember(Name = "id")]
             public string Id;
             [DataMember(Name = "img")]

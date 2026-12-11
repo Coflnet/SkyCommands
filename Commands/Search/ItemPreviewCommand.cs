@@ -8,9 +8,8 @@ namespace Coflnet.Sky.Commands
     {
         public override async Task Execute(MessageData data)
         {
-            await data.SendBack(data.Create("preview",
-                        await data.GetService<PreviewService>().GetItemPreview(data.GetAs<string>(), false),
-                        A_DAY));
+            var preview = await data.GetService<PreviewService>().GetItemPreview(data.GetAs<string>(), false);
+            await data.SendBack(data.Create("preview", preview, preview.IsPaperFallback ? PreviewService.Preview.PaperFallbackCacheSeconds : A_DAY));
         }
     }
 }
