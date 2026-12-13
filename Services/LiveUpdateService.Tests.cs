@@ -23,6 +23,14 @@ public class LiveUpdateServiceTests
         public List<MessageData> Of(string type) => Sent.Where(m => m.Type == type).ToList();
     }
 
+    /// <summary>A connection that was already cleaned up: like SkyblockBackEnd it runs a late close handler right away.</summary>
+    private class ClosedConnection : ILiveUpdateConnection
+    {
+        public List<MessageData> Sent = new();
+        public void SendBack(MessageData data) => Sent.Add(data);
+        public void RegisterCloseHandler(Action onClose) => onClose();
+    }
+
     private LiveUpdateService service;
     private FakeConnection con;
 
@@ -223,6 +231,83 @@ public class LiveUpdateServiceTests
         con2.Close();
         service.OnAuctionGone(Auction("k", "A"), "sold");
         Assert.That(con2.Of("auctionGone"), Is.Empty);
+    }
+
+    [Test]
+    public async Task ExplicitUnsubscribeStopsPushes()
+    {
+        service.Subscribe(con, 1, "active/A", null);
+        service.Unsubscribe(con, 2);
+        await service.OnNewAuction(Auction("u1", "A"));
+        Assert.That(con.Of("activeAuction"), Is.Empty);
+    }
+
+    [Test]
+    public async Task OlderUnsubscribeKeepsNewerSubscription()
+    {
+        // the client unsubscribed (mId 2) and subscribed again (mId 3), but the server handled them in reverse order
+        service.Subscribe(con, 3, "active/A", null);
+        service.Unsubscribe(con, 2);
+        await service.OnNewAuction(Auction("u1", "A"));
+        Assert.That(con.Of("activeAuction").Single().mId, Is.EqualTo(3));
+    }
+
+    [Test]
+    public async Task OlderSubscribeAfterUnsubscribeIsIgnored()
+    {
+        // subscribe (mId 1) was dispatched after the unsubscribe (mId 2) that cancels it
+        service.Unsubscribe(con, 2);
+        service.Subscribe(con, 1, "active/A", null);
+        await service.OnNewAuction(Auction("u1", "A"));
+        Assert.That(con.Of("activeAuction"), Is.Empty);
+
+        service.Subscribe(con, 3, "sold/A", null);
+        service.Subscribe(con, 4, "active/A", null);
+        await service.OnNewAuction(Auction("u2", "A"));
+        Assert.That(con.Of("activeAuction").Single().mId, Is.EqualTo(4));
+    }
+
+    [Test]
+    public async Task CloseForgetsUnsubscribeWatermark()
+    {
+        service.Unsubscribe(con, 5);
+        con.Close();
+        // a closed connection object is never reused by the socket, this only checks that the state was dropped
+        service.Subscribe(con, 1, "active/A", null);
+        await service.OnNewAuction(Auction("u1", "A"));
+        Assert.That(con.Of("activeAuction").Count, Is.EqualTo(1));
+    }
+
+    // regression: a subscribe that ran after the socket was cleaned up registered a close handler that never fired,
+    // so the subscription stayed indexed (and pushed to the dead socket) forever
+    [Test]
+    public async Task SubscribeAfterCloseLeavesNoState()
+    {
+        var closed = new ClosedConnection();
+        service.Subscribe(closed, 1, "active/A", null, new[] { "k" });
+        service.Subscribe(closed, 2, "sold/A", null);
+        await service.OnNewAuction(Auction("u1", "A"));
+        service.OnAuctionGone(Auction("k", "A"), "sold");
+        Assert.That(closed.Sent, Is.Empty);
+        Assert.That(service.HasStateFor(closed), Is.False);
+    }
+
+    [Test]
+    public void UnsubscribeAfterCloseLeavesNoWatermark()
+    {
+        var closed = new ClosedConnection();
+        service.Unsubscribe(closed, 5);
+        Assert.That(service.HasStateFor(closed), Is.False);
+    }
+
+    [Test]
+    public void CloseClearsAllConnectionState()
+    {
+        service.Subscribe(con, 1, "active/A", null);
+        service.Unsubscribe(con, 2);
+        service.Subscribe(con, 3, "sold/A", null);
+        con.Close();
+        Assert.That(service.HasStateFor(con), Is.False);
     }
 
     [Test]

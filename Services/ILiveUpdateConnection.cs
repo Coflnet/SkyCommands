@@ -11,6 +11,9 @@ public interface ILiveUpdateConnection
     /// <summary>Sends a message to the client.</summary>
     void SendBack(MessageData data);
 
-    /// <summary>Registers a callback that is invoked once before the connection closes.</summary>
+    /// <summary>
+    /// Registers a callback that is invoked before the connection closes. On an already closed connection it runs
+    /// immediately, and it may run more than once, so it has to be idempotent.
+    /// </summary>
     void RegisterCloseHandler(Action onClose);
 }

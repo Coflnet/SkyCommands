@@ -17,7 +17,8 @@ namespace Coflnet.Sky.Commands;
 /// <summary>
 /// Pushes live updates to websocket connections. Every connection has at most one active
 /// subscription; subscribing again atomically replaces the previous one, so the frontend only
-/// ever declares "the one topic I care about right now" and never has to explicitly unsubscribe.
+/// ever declares "the one topic I care about right now". Leaving a page it may send <c>unsubUpdates</c> (optional,
+/// ordered by message id like subscribes), otherwise the slot is freed by the next subscribe or when the socket closes.
 /// Two topic kinds are supported:
 ///  - <c>auction/{uuid}</c>: whenever a new bid is placed on that auction the full auction
 ///    state is resent (message type <c>auctionUpdate</c>) so the frontend can rerender.
@@ -47,6 +48,8 @@ public class LiveUpdateService : BackgroundService
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<TopicSub, byte>> sentIndex = new();
     /// <summary>Connections that already have the close handler registered.</summary>
     private readonly ConcurrentDictionary<ILiveUpdateConnection, byte> closeRegistered = new();
+    /// <summary>Highest message id of an explicit unsubscribe per connection, an older (reordered) subscribe must not revive the slot.</summary>
+    private readonly ConcurrentDictionary<ILiveUpdateConnection, long> unsubscribedUpTo = new();
     /// <summary>Resolves player names, replaceable for tests.</summary>
     internal Func<string, Task<string>> NameResolver = id => PlayerSearch.Instance.GetNameWithCacheAsync(id);
     /// <summary>Serializes the multi-step (un)subscribe so a connection can never end up in two indexes.</summary>
@@ -144,6 +147,8 @@ public class LiveUpdateService : BackgroundService
             // have already been applied - never let an older one clobber it (keeps the one-topic invariant)
             if (byConnection.TryGetValue(con, out var current) && current.MId > mId)
                 return;
+            if (unsubscribedUpTo.TryGetValue(con, out var stoppedAt) && stoppedAt > mId)
+                return;
             RemoveFromIndex(con, current);
             byConnection[con] = sub;
             switch (subKind)
@@ -164,13 +169,7 @@ public class LiveUpdateService : BackgroundService
                         sentIndex.GetOrAdd(uuid, _ => new())[sub] = 0;
                     break;
             }
-            // clean up when the connection closes (single registration per connection)
-            if (closeRegistered.TryAdd(con, 0))
-                con.RegisterCloseHandler(() =>
-                {
-                    closeRegistered.TryRemove(con, out _);
-                    Unsubscribe(con);
-                });
+            EnsureCloseHandler(con);
             activeSubsGauge.Set(byConnection.Count);
             activeKindGauge.Set(byConnection.Values.Count(v => v.Kind == SubKind.Active));
         }
@@ -206,6 +205,46 @@ public class LiveUpdateService : BackgroundService
             throw new CoflnetException("invalid_filter", e.Message);
         }
     }
+
+    /// <summary>Cleans up when the connection closes (single registration per connection).</summary>
+    private void EnsureCloseHandler(ILiveUpdateConnection con)
+    {
+        if (!closeRegistered.TryAdd(con, 0))
+            return;
+        con.RegisterCloseHandler(() =>
+        {
+            // under the lock so a concurrent Unsubscribe(con, mId) can't re-add the watermark in between
+            lock (subLock)
+            {
+                closeRegistered.TryRemove(con, out _);
+                unsubscribedUpTo.TryRemove(con, out _);
+                Unsubscribe(con);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Explicit unsubscribe of the client (<c>unsubUpdates</c>), e.g. when it leaves the page. Uses the same generation rule
+    /// as <see cref="Subscribe"/>: a newer subscription is kept, and an older subscribe that arrives later is ignored.
+    /// </summary>
+    /// <param name="con">the websocket connection</param>
+    /// <param name="mId">message id of the unsubscribe request</param>
+    public void Unsubscribe(ILiveUpdateConnection con, long mId)
+    {
+        lock (subLock)
+        {
+            unsubscribedUpTo.AddOrUpdate(con, mId, (_, previous) => Math.Max(previous, mId));
+            EnsureCloseHandler(con);
+            if (byConnection.TryGetValue(con, out var current) && current.MId > mId)
+                return;
+            // the lock is re-entrant
+            Unsubscribe(con);
+        }
+    }
+
+    /// <summary>True while any per-connection state (subscription, close registration, unsubscribe watermark) exists, for tests.</summary>
+    internal bool HasStateFor(ILiveUpdateConnection con)
+        => byConnection.ContainsKey(con) || closeRegistered.ContainsKey(con) || unsubscribedUpTo.ContainsKey(con);
 
     /// <summary>Removes the current subscription of the given connection (if any).</summary>
     public void Unsubscribe(ILiveUpdateConnection con)

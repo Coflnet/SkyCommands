@@ -94,7 +94,14 @@ namespace Coflnet.Sky.Commands
 
         public event Action<SkyblockBackEnd> OnBeforeClose;
 
-        void ILiveUpdateConnection.RegisterCloseHandler(Action onClose) => OnBeforeClose += _ => onClose();
+        void ILiveUpdateConnection.RegisterCloseHandler(Action onClose)
+        {
+            OnBeforeClose += _ => onClose();
+            // commands run on the thread pool and can finish after CleanupConnection already fired OnBeforeClose;
+            // run the handler right away then (handlers are idempotent, a concurrent cleanup may run it twice)
+            if (Volatile.Read(ref cleanedUp) == 1)
+                onClose();
+        }
 
         /// <summary>
         /// The last or default settings change captured for this user/connection
@@ -292,8 +299,9 @@ namespace Coflnet.Sky.Commands
             Commands.Add("testNotification", new SendTestNotificationCommand());
             Commands.Add("subEvents", new SubEventsCommand());
 
-            // live websocket updates: one topic per connection, replaced on each subscribe (auction bids / sold auctions)
+            // live websocket updates: one topic per connection, replaced on each subscribe, optionally stopped by unsubUpdates
             Commands.Add("subUpdates", new SubscribeUpdatesCommand());
+            Commands.Add("unsubUpdates", new UnsubscribeUpdatesCommand());
 
 
             Commands.Add("setGoogle", new SetGoogleIdCommand());
