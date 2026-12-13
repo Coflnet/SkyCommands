@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Coflnet.Sky.Commands;
 
@@ -278,7 +279,7 @@ public class LiveUpdateService : BackgroundService
         return clean;
     }
 
-    private void OnNewBid(SaveAuction auction)
+    internal async Task OnNewBid(SaveAuction auction)
     {
         if (auction?.Uuid == null || !auctionSubs.TryGetValue(auction.Uuid, out var bag) || bag.IsEmpty)
             return;
@@ -286,7 +287,10 @@ public class LiveUpdateService : BackgroundService
         try
         {
             // resend the whole auction state (same shape as the `auctionDetails` command)
-            json = JSON.Stringify(EnchantColorMapper.Instance.AddColors(auction));
+            // plus resolved player objects, so the frontend does not have to look the names up
+            var payload = JObject.Parse(JSON.Stringify(EnchantColorMapper.Instance.AddColors(auction)));
+            await AddPlayerNames(payload, auction);
+            json = payload.ToString(Formatting.None);
         }
         catch (Exception e)
         {
@@ -298,6 +302,34 @@ public class LiveUpdateService : BackgroundService
             SendTo(sub, "auctionUpdate", json);
         }
         pushCount.WithLabels("bid").Inc();
+    }
+
+    /// <summary>
+    /// Adds <c>auctioneer: {uuid, name}</c> and replaces each bid's bidder uuid with a <c>{uuid, name}</c> object.
+    /// Uses the cached name resolver, a failed lookup keeps the uuid and an empty name.
+    /// </summary>
+    private async Task AddPlayerNames(JObject payload, SaveAuction auction)
+    {
+        payload["auctioneer"] = await ToPlayer(auction.AuctioneerId);
+        if (payload["bids"] is not JArray bids)
+            return;
+        var bidders = await Task.WhenAll(bids.Select(b => ToPlayer((string)b["bidder"])));
+        for (int i = 0; i < bids.Count; i++)
+            bids[i]["bidder"] = bidders[i];
+    }
+
+    private async Task<JObject> ToPlayer(string uuid)
+    {
+        string name = null;
+        try
+        {
+            name = await NameResolver(uuid);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "resolving player name for {uuid}", uuid);
+        }
+        return new JObject { ["uuid"] = uuid, ["name"] = name ?? "" };
     }
 
     private async Task OnSold(SaveAuction auction)
@@ -525,20 +557,19 @@ public class LiveUpdateService : BackgroundService
     private Task ConsumeNewBids(CancellationToken token)
     {
         var topic = config["TOPICS:NEW_BID"];
-        return KafkaConsumer.ConsumeBatch<SaveAuction>(config, new string[] { topic }, batch =>
+        return KafkaConsumer.ConsumeBatch<SaveAuction>(config, new string[] { topic }, async batch =>
         {
             foreach (var auction in batch)
             {
                 try
                 {
-                    OnNewBid(auction);
+                    await OnNewBid(auction);
                 }
                 catch (Exception e)
                 {
                     logger.LogError(e, "processing new bid");
                 }
             }
-            return Task.CompletedTask;
         }, token, GroupId, 50, AutoOffsetReset.Latest);
     }
 

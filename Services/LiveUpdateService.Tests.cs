@@ -73,6 +73,36 @@ public class LiveUpdateServiceTests
     }
 
     [Test]
+    public async Task BidUpdateContainsAuctioneerAndBidderPlayers()
+    {
+        service.Subscribe(con, 7, "auction/u9", new Dictionary<string, string>());
+        var auction = Auction("u9", "A");
+        auction.Bids = new List<SaveBids> { new() { Bidder = "bidder1", Amount = 160, Timestamp = DateTime.UtcNow } };
+
+        await service.OnNewBid(auction);
+
+        var json = JObject.Parse(con.Of("auctionUpdate").Single().Data);
+        Assert.That((string)json["auctioneer"]["uuid"], Is.EqualTo("seller"));
+        Assert.That((string)json["auctioneer"]["name"], Is.EqualTo("name-seller"));
+        Assert.That((string)json["auctioneerId"], Is.EqualTo("seller"));
+        Assert.That((string)json["bids"][0]["bidder"]["uuid"], Is.EqualTo("bidder1"));
+        Assert.That((string)json["bids"][0]["bidder"]["name"], Is.EqualTo("name-bidder1"));
+    }
+
+    [Test]
+    public async Task BidUpdateIsSentWhenNameLookupFails()
+    {
+        service.NameResolver = id => throw new Exception("lookup down");
+        service.Subscribe(con, 7, "auction/u9", new Dictionary<string, string>());
+
+        await service.OnNewBid(Auction("u9", "A"));
+
+        var json = JObject.Parse(con.Of("auctionUpdate").Single().Data);
+        Assert.That((string)json["auctioneer"]["uuid"], Is.EqualTo("seller"));
+        Assert.That((string)json["auctioneer"]["name"], Is.EqualTo(""));
+    }
+
+    [Test]
     public void WildcardWithoutFilterRejected()
     {
         var e = Assert.Throws<CoflnetException>(() => service.Subscribe(con, 1, "active/*", new Dictionary<string, string>()));
