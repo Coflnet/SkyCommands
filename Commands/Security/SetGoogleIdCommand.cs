@@ -23,6 +23,7 @@ namespace Coflnet.Sky.Commands
                 throw new CoflnetException("invalid_token", e?.InnerException?.Message ?? e?.Message);
             }
 
+            RequireVerifiedEmail(token);
             var user = await GetOrCreateUser(token);
             if (!await UserService.Instance.CanSignInUnderPriorAgreement(user))
                 throw new CoflnetException(
@@ -60,6 +61,12 @@ namespace Coflnet.Sky.Commands
             {
                 Audience = ["570302890760-nlkgd99b71q4d61am4lpqdhen1penddt.apps.googleusercontent.com"]
             });
+
+        internal static void RequireVerifiedEmail(GoogleJsonWebSignature.Payload token)
+        {
+            if (token.EmailVerified != true || string.IsNullOrWhiteSpace(token.Email))
+                throw new CoflnetException("unverified_email", "Sign in with a Google account that has a verified email address.");
+        }
 
         private static async Task<GoogleUser> GetOrCreateUser(GoogleJsonWebSignature.Payload token)
         {

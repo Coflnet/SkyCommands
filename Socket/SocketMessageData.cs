@@ -27,7 +27,7 @@ namespace Coflnet.Sky.Commands
         {
             if (data.mId == 0)
                 data.mId = mId;
-            if (cache)
+            if (cache && Server.IsPublicCommand(Type))
                 CacheService.Instance.Save(this, data, responseCounter++);
             Connection.SendBack(data);
             Span?.SetTag("result", data.Type);

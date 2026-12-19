@@ -9,6 +9,7 @@
     <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
     <!-- MTP 2.x dropped VSTest support on .NET 10 SDK. We use NUnit3TestAdapter (VSTest bridge)
          — tell MTP this is NOT a testing-platform application so VSTest mode works. -->
+    <IsTestProject Condition="'$(Configuration)' != 'Release'">true</IsTestProject>
     <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
   </PropertyGroup>
 
