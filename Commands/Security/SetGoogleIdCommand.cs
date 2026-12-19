@@ -55,11 +55,11 @@ namespace Coflnet.Sky.Commands
             loginCount.Inc();
         }
 
-        public static async Task<GoogleJsonWebSignature.Payload> ValidateToken(string token)
-        {
-            var tokenData = await GoogleJsonWebSignature.ValidateAsync(token);
-            return tokenData;
-        }
+        public static Task<GoogleJsonWebSignature.Payload> ValidateToken(string token) =>
+            GoogleJsonWebSignature.ValidateAsync(token, new GoogleJsonWebSignature.ValidationSettings
+            {
+                Audience = ["570302890760-nlkgd99b71q4d61am4lpqdhen1penddt.apps.googleusercontent.com"]
+            });
 
         private static async Task<GoogleUser> GetOrCreateUser(GoogleJsonWebSignature.Payload token)
         {
