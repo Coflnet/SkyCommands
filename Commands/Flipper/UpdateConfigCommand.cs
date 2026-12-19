@@ -2,6 +2,10 @@ using System.Runtime.Serialization;
 using System.Threading.Tasks;
 using Coflnet.Sky.Commands.Shared;
 using Coflnet.Sky.Core;
+using Coflnet.Sky.Settings.Client.Api;
+using Coflnet.Sky.Settings.Client.Client;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
 
 namespace Coflnet.Sky.Commands;
@@ -18,7 +22,7 @@ public class UpdateConfigCommand : SelfDocumentingCommand<ConfigUpdateArgs, Void
         {
             throw new CoflnetException("config_not_found", "The config you are trying to update does not exist");
         }
-        var settings = SettingsForPublishing(await settingsService.GetCurrentValue<FlipSettings>(userId, "flipSettings", null));
+        var settings = await ReadSettingsForPublishing((SettingsApi)data.GetService<ISettingsApi>(), userId);
         RemoveBaseConfig(settings.WhiteList);
         RemoveBaseConfig(settings.BlackList);
         var key = GetKeyFromname(publishAs);
@@ -65,6 +69,16 @@ public class UpdateConfigCommand : SelfDocumentingCommand<ConfigUpdateArgs, Void
             Price = targetConfig.Price
         });
         return null;
+    }
+
+    internal static async Task<FlipSettings> ReadSettingsForPublishing(SettingsApi api, string userId)
+    {
+        var freshRead = Configuration.MergeConfigurations(api.Configuration, api.Configuration);
+        freshRead.DefaultHeaders["Cache-Control"] = "no-cache";
+        var reader = new SettingsApi(api.Client, api.AsynchronousClient, freshRead) { ExceptionFactory = api.ExceptionFactory };
+        // One-time read through the shared settings decoder, without a Redis subscription.
+        var settings = new SettingsService(new ConfigurationManager(), NullLogger<SettingsService>.Instance, reader);
+        return SettingsForPublishing(await settings.GetCurrentValue<FlipSettings>(userId, "flipSettings", null));
     }
 
     internal static FlipSettings SettingsForPublishing(FlipSettings activeSettings)
