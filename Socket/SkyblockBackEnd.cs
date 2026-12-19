@@ -442,7 +442,8 @@ namespace Coflnet.Sky.Commands
                 var source = DiHandler.GetService<ActivitySource>();
                 try
                 {
-                    if (Commands[data.Type].Cacheable && (await CacheService.Instance.TryFromCacheAsync(data)).IsFlagSet(CacheStatus.VALID))
+                    if (Server.IsPublicCommand(data.Type) && Commands[data.Type].Cacheable
+                        && (await CacheService.Instance.TryFromCacheAsync(data)).IsFlagSet(CacheStatus.VALID))
                         return;
 
                     using var span = source.StartActivity(data.Type)

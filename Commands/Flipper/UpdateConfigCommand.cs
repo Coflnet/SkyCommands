@@ -10,17 +10,19 @@ public class UpdateConfigCommand : SelfDocumentingCommand<ConfigUpdateArgs, Void
 {
     protected override async Task<Void> Execute(TypedMessageData data)
     {
-        using var createdConfigs = await SelfUpdatingValue<CreatedConfigs>.Create(data.UserId.ToString(), "created_configs", () => new());
+        var userId = data.UserId.ToString();
+        var settingsService = data.GetService<SettingsService>();
+        using var createdConfigs = await SelfUpdatingValue<CreatedConfigs>.Create(userId, "created_configs", () => new());
         var publishAs = data.Get().ConfigName;
         if (!createdConfigs.Value.Configs.Contains(publishAs))
         {
             throw new CoflnetException("config_not_found", "The config you are trying to update does not exist");
         }
-        var settings = JsonConvert.DeserializeObject<FlipSettings>(JsonConvert.SerializeObject(data.Connection.Settings));
+        var settings = SettingsForPublishing(await settingsService.GetCurrentValue<FlipSettings>(userId, "flipSettings", null));
         RemoveBaseConfig(settings.WhiteList);
         RemoveBaseConfig(settings.BlackList);
         var key = GetKeyFromname(publishAs);
-        using var current = await SelfUpdatingValue<ConfigContainer>.Create(data.UserId.ToString(), key, () => throw new CoflnetException("config_not_found", "The config you are trying to update does not exist"));
+        using var current = await SelfUpdatingValue<ConfigContainer>.Create(userId, key, () => throw new CoflnetException("config_not_found", "The config you are trying to update does not exist"));
         var diff = SettingsDiffer.GetDifferences(current.Value.Settings ?? throw new CoflnetException("load_issue", "couldn't load current settings, try again or report"), settings);
         if (diff.GetDiffCount() == 0)
             throw new CoflnetException("no_changes", "No changes found in the config, aborting update");
@@ -49,7 +51,7 @@ public class UpdateConfigCommand : SelfDocumentingCommand<ConfigUpdateArgs, Void
             current.Value.Diffs.Remove(current.Value.Diffs.Keys.Min());
         }
         await current.Update();
-        await DiHandler.GetService<SettingsService>().UpdateSetting(data.UserId.ToString() + "_archive", key + $"_version_{newVersion}", current.Value);
+        await settingsService.UpdateSetting(userId + "_archive", key + $"_version_{newVersion}", current.Value);
         await data.SendBack(data.Create("display", new MessageDisplay { Message = $"Config updated to version {newVersion}", Type = MessageDisplay.Success }));
         var configapi = data.GetService<Coflnet.Sky.ModCommands.Client.Api.IConfigApi>();
         var configRatingResponse = await configapi.ConfigGetAsync();
@@ -58,11 +60,21 @@ public class UpdateConfigCommand : SelfDocumentingCommand<ConfigUpdateArgs, Void
             throw new CoflnetException("config_rating_error", "Failed to get config rating, please try again later");
         }
         var targetConfig = configRatings.FirstOrDefault(c => c.ConfigName == publishAs);
-        await configapi.ConfigUserIdConfigIdPostAsync(data.UserId.ToString(), publishAs, new ModCommands.Client.Model.ConfigContainer()
+        await configapi.ConfigUserIdConfigIdPostAsync(userId, publishAs, new ModCommands.Client.Model.ConfigContainer()
         {
             Price = targetConfig.Price
         });
         return null;
+    }
+
+    internal static FlipSettings SettingsForPublishing(FlipSettings activeSettings)
+    {
+        if (activeSettings == null)
+            throw new CoflnetException("settings_not_loaded", "Reload your flipper settings and try again.");
+        var settings = JsonConvert.DeserializeObject<FlipSettings>(JsonConvert.SerializeObject(activeSettings));
+        if (settings.BlockExport)
+            throw new CoflnetException("protected_config", "Unload the Expert Config before publishing your own settings.");
+        return settings;
     }
 
     private static void RemoveDupplicates(List<ListEntry> list)

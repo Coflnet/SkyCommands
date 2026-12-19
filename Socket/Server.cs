@@ -417,10 +417,30 @@ namespace Coflnet.Sky.Commands
             await context.WriteAsync(JsonConvert.SerializeObject(new { slug = ex.Slug, message = ex.Message }));
         }
 
+        // The HTTP bridge and cache refresh have no authenticated socket.
+        private static readonly HashSet<string> PublicCommands = new()
+        {
+            "search", "itemPrices", "playerDetails", "version", "auctionDetails", "itemDetails",
+            "playerAuctions", "playerBids", "allItemNames", "getAllEnchantments", "getEnchantments",
+            "fullSearch", "itemSearch", "pPrev", "iPrev", "playerName", "pricerdicer", "recentAuctions",
+            "activeAuctions", "getProducts", "getFilter", "filterFor", "flipFilters", "getFlips",
+            "flipBased", "playerSync", "itemSync", "pricesSync", "newPlayers", "newItems",
+            "popularSearches", "endedAuctions", "newAuctions", "p"
+        };
+
+        internal static bool IsPublicCommand(string type) => PublicCommands.Contains(type);
+
+        internal static void RequirePublicCommand(string type)
+        {
+            if (!IsPublicCommand(type))
+                throw new CoflnetException("socket_only", "This command is only available via the websocket");
+        }
+
         public static void ExecuteCommandHeadless(MessageData data)
         {
-            if (!SkyblockBackEnd.Commands.TryGetValue(data.Type, out Command command))
-                return; // unknow command
+            if (!IsPublicCommand(data.Type)
+                || !SkyblockBackEnd.Commands.TryGetValue(data.Type, out var command) || !command.Cacheable)
+                return;
 
             try
             {
@@ -448,8 +468,16 @@ namespace Coflnet.Sky.Commands
 
         }
 
-        private static async Task ExecuteWithCacheInternal(MessageData data)
+        internal static async Task ExecuteWithCacheInternal(MessageData data)
         {
+            RequirePublicCommand(data.Type);
+            var command = SkyblockBackEnd.Commands[data.Type];
+            if (!command.Cacheable)
+            {
+                await command.Execute(data);
+                return;
+            }
+
             var key = data.Type + data.Data;
             if (!(await CacheService.Instance.TryFromCacheAsync(data)).IsFlagSet(CacheStatus.VALID))
             {
@@ -470,7 +498,7 @@ namespace Coflnet.Sky.Commands
                     RecentlyStartedCommands[key] = new SemaphoreSlim(1, 1);
 
                     Activity.Current?.SetTag("cache", "miss");
-                    await SkyblockBackEnd.Commands[data.Type].Execute(data);
+                    await command.Execute(data);
                 }
                 finally
                 {
