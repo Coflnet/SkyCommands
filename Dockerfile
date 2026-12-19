@@ -7,6 +7,9 @@ RUN git clone --depth=1 https://github.com/Ekwav/websocket-sharp \
     && git checkout --detach FETCH_HEAD && cd .. \
     && git clone --depth=1 https://github.com/Coflnet/SkyFilter.git \
     && git clone --depth=1 https://github.com/Coflnet/SkyBackendForFrontend.git
+ARG SHARED_GOALS_REVISION=7bd456f1a4631a83c405441bf80f4f29452aefb0
+RUN git -C /build/SkyBackendForFrontend fetch --depth=1 origin "$SHARED_GOALS_REVISION" \
+    && git -C /build/SkyBackendForFrontend checkout --detach FETCH_HEAD
 RUN mkdir -p /build/skyblock/External/api
 # Update the published core manifest without changing the pinned source revision.
 RUN dotnet add dev/hypixel.csproj package Microsoft.AspNetCore.Mvc.NewtonsoftJson --version 10.0.16 --no-restore \
