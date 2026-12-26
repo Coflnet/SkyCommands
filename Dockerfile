@@ -21,21 +21,8 @@ COPY . .
 RUN dotnet test
 RUN dotnet publish -c release -o /app /p:UseAppHost=false /p:PublishReadyToRun=true
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb
-# apt in the base image has CVE-2026-109518 (HIGH); upgrade it until the base image ships the fix.
-RUN apt-get update && apt-get install -y --only-upgrade libssl3t64 openssl apt libapt-pkg6.0t64 libc6 libc-bin && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-
+FROM ghcr.io/coflnet/aspnet:10.0-noble@sha256:0215c12aa94887b0495fbea515dbbff208916c2328cf7c351c1e35fe3e21365f
 COPY --from=build --chown=$APP_UID:$APP_UID /app .
-
-ENV ASPNETCORE_URLS=http://+:8000 \
-    DOTNET_EnableDiagnostics=0 \
-    COMPlus_EnableDiagnostics=0 \
-    DOTNET_RUNNING_IN_CONTAINER=true \
-    HOME=/tmp \
-    TMPDIR=/tmp
-
-USER $APP_UID
 
 ENTRYPOINT ["dotnet", "SkyCommands.dll", "--hostBuilder:reloadConfigOnChange=false"]
 
