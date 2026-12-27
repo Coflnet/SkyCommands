@@ -80,6 +80,18 @@ public class LiveUpdateServiceTests
         Assert.That(json["highlights"], Is.InstanceOf<JObject>());
     }
 
+    [TestCase("active/POTION_wisp_ice")]
+    [TestCase("active/POTION_WISP_ICE")]
+    public async Task ActiveTagWithLowerCaseLettersIsPushed(string topic)
+    {
+        service.Subscribe(con, 5, topic, new Dictionary<string, string>());
+
+        await service.OnNewAuction(Auction("u1", "POTION_wisp_ice"));
+
+        var json = JObject.Parse(con.Of("activeAuction").Single().Data);
+        Assert.That((string)json["tag"], Is.EqualTo("POTION_wisp_ice"));
+    }
+
     [Test]
     public async Task BidUpdateContainsAuctioneerAndBidderPlayers()
     {

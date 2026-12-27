@@ -40,8 +40,8 @@ public class LiveUpdateService : BackgroundService
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<ILiveUpdateConnection, TopicSub>> auctionSubs = new();
     /// <summary>Sold-auction subscriptions keyed by item tag (for O(1) routing).</summary>
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<ILiveUpdateConnection, TopicSub>> soldSubs = new();
-    /// <summary>Active-auction subscriptions keyed by item tag.</summary>
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<TopicSub, byte>> activeTagSubs = new();
+    /// <summary>Active-auction subscriptions keyed by item tag. Some tags contain lower case letters (<c>POTION_wisp_ice</c>).</summary>
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<TopicSub, byte>> activeTagSubs = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Active-auction subscriptions for all tags (<c>active/*</c>, always carry a filter).</summary>
     private readonly ConcurrentDictionary<TopicSub, byte> activeWildcardSubs = new();
     /// <summary>Reverse index: auction uuid to the active subscriptions that already received it.</summary>
