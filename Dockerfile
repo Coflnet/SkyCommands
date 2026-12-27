@@ -7,7 +7,7 @@ RUN git clone --depth=1 https://github.com/Ekwav/websocket-sharp \
     && git checkout --detach FETCH_HEAD && cd .. \
     && git clone --depth=1 https://github.com/Coflnet/SkyFilter.git \
     && git clone --depth=1 https://github.com/Coflnet/SkyBackendForFrontend.git
-ARG SHARED_GOALS_REVISION=9123d83dbbcdd8143f60e11f1c86419374409e87
+ARG SHARED_GOALS_REVISION=db9f5c8498d4cc9f5d82f30b74baa1a5dc771672
 RUN git -C /build/SkyBackendForFrontend fetch --depth=1 origin "$SHARED_GOALS_REVISION" \
     && git -C /build/SkyBackendForFrontend checkout --detach FETCH_HEAD
 RUN mkdir -p /build/skyblock/External/api
