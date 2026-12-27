@@ -39,7 +39,7 @@ namespace Coflnet.Sky.Commands
                 var email = user.Email ?? token.Email;
                 if (string.IsNullOrWhiteSpace(email))
                     throw new CoflnetException("missing_email", "The Google token did not include an email address");
-                var internalToken = data.GetService<TokenService>().CreateToken(email);
+                var internalToken = data.GetService<TokenService>().CreateToken(user.Id, email);
                 await con.SendBack(data.Create("token", internalToken));
                 Console.WriteLine($"User {user.Id} logged in");
                 if (string.IsNullOrEmpty(accountInfo.Value.Locale))
@@ -68,11 +68,11 @@ namespace Coflnet.Sky.Commands
                 throw new CoflnetException("unverified_email", "Sign in with a Google account that has a verified email address.");
         }
 
-        private static async Task<GoogleUser> GetOrCreateUser(GoogleJsonWebSignature.Payload token)
+        internal async Task<GoogleUser> GetOrCreateUser(GoogleJsonWebSignature.Payload token)
         {
             try
             {
-                var user = UserService.Instance.GetOrCreateUser(token.Subject, token.Email);
+                var user = GetOrCreateLocally(token);
                 if (user != null)
                     return user;
             }
@@ -81,43 +81,47 @@ namespace Coflnet.Sky.Commands
                 dev.Logger.Instance.Error(e, "failed to get or create google user locally");
             }
 
-            var existingUser = await TryFindExistingUser(token);
+            var existingUser = TryFindExistingUser(token);
             if (existingUser != null)
                 return EnsureUserEmail(existingUser, token);
 
-            var request = new RestRequest("user", Method.Post).AddJsonBody(new GoogleUser() { GoogleId = token.Subject, Email = token.Email });
-            var response = await IndexerClient.Client.ExecuteAsync<GoogleUser>(request);
+            var response = await CreateThroughIndexer(token);
             if (response?.Data != null)
             {
                 Console.WriteLine("created new user " + response.Data.Id);
                 return EnsureUserEmail(response.Data, token);
             }
 
-            existingUser = await TryFindExistingUser(token);
+            existingUser = TryFindExistingUser(token);
             if (existingUser != null)
                 return EnsureUserEmail(existingUser, token);
 
             throw new CoflnetException("user_creation_failed", response?.ErrorMessage ?? response?.StatusDescription ?? response?.StatusCode.ToString() ?? "Could not load or create a user for this Google account");
         }
 
-        private static async Task<GoogleUser> TryFindExistingUser(GoogleJsonWebSignature.Payload token)
+        protected virtual GoogleUser GetOrCreateLocally(GoogleJsonWebSignature.Payload token) =>
+            UserService.Instance.GetOrCreateUser(token.Subject, token.Email);
+
+        protected virtual GoogleUser FindBySubject(string subject) => UserService.Instance.GetUser(subject);
+
+        protected virtual Task<RestResponse<GoogleUser>> CreateThroughIndexer(GoogleJsonWebSignature.Payload token)
+        {
+            var request = new RestRequest("user", Method.Post).AddJsonBody(new GoogleUser() { GoogleId = token.Subject, Email = token.Email });
+            return IndexerClient.Client.ExecuteAsync<GoogleUser>(request);
+        }
+
+        private static void RequireSameSubject(GoogleUser user, GoogleJsonWebSignature.Payload token)
+        {
+            if (string.IsNullOrEmpty(token.Subject) || user.GoogleId != token.Subject)
+                throw new CoflnetException("user_creation_failed", "Could not load the user for this Google account, please try again");
+        }
+
+        // The email is not unique, only the Google subject names the account.
+        private GoogleUser TryFindExistingUser(GoogleJsonWebSignature.Payload token)
         {
             try
             {
-                var user = UserService.Instance.GetUser(token.Subject);
-                if (user != null)
-                    return user;
-            }
-            catch (Exception)
-            {
-            }
-
-            if (string.IsNullOrWhiteSpace(token.Email))
-                return null;
-
-            try
-            {
-                return await UserService.Instance.GetUserByEmail(token.Email);
+                return FindBySubject(token.Subject);
             }
             catch (Exception)
             {
@@ -125,14 +129,15 @@ namespace Coflnet.Sky.Commands
             }
         }
 
-        private static GoogleUser EnsureUserEmail(GoogleUser user, GoogleJsonWebSignature.Payload token)
+        private GoogleUser EnsureUserEmail(GoogleUser user, GoogleJsonWebSignature.Payload token)
         {
+            RequireSameSubject(user, token);
             if (string.IsNullOrWhiteSpace(token.Email) || string.Equals(user.Email, token.Email, StringComparison.OrdinalIgnoreCase))
                 return user;
 
             try
             {
-                var updatedUser = UserService.Instance.GetOrCreateUser(token.Subject, token.Email);
+                var updatedUser = GetOrCreateLocally(token);
                 if (updatedUser != null)
                     return updatedUser;
             }
