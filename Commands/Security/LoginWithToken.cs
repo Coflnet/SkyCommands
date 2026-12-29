@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Threading.Tasks;
 using Coflnet.Sky.Commands.Shared;
 using Coflnet.Sky.Core;
@@ -15,35 +14,25 @@ public class LoginWithToken : Command
         var token = NormalizeToken(data.GetAs<string>());
         var tokenService = data.GetService<TokenService>();
 
-        if (tokenService.TryGetSession(token, out var session))
+        if (!tokenService.TryGetSession(token, out var session))
         {
-            await LoginWithSelfToken(data, con, session);
+            await new SetGoogleIdCommand().Execute(data);
             return;
         }
 
-        await new SetGoogleIdCommand().Execute(data);
-    }
-
-    private static async Task LoginWithSelfToken(MessageData data, SocketMessageData con, ClaimsPrincipal session)
-    {
-        var (user, renewedToken) = await RenewSession(data.GetService<TokenService>(), session);
-        data.UserId = user.Id;
-        con.Connection.AccountInfo = await SkyblockBackEnd.LoadAccountInfo(user.Id);
-        con.Log($"User {user.Id} logged in with token {user.Email}");
-        await con.SendBack(data.Create("token", renewedToken));
-        await data.SendBack(data.Create("debug", user.Id));
-    }
-
-    internal static async Task<(GoogleUser user, string token)> RenewSession(TokenService tokenService, ClaimsPrincipal session)
-    {
         var user = await tokenService.GetSessionUser(session);
         if (user == null)
-            throw new CoflnetException("user_not_found", "No user exists for the token");
+            throw new CoflnetException("user_not_found", "No user exists for this session");
         if (!await UserService.Instance.CanSignInUnderPriorAgreement(user))
             throw new CoflnetException(
                 "terms_acceptance_required",
                 "Accept the current SkyCofl agreement before completing sign in.");
-        return (user, tokenService.CreateToken(user.Id, user.Email ?? string.Empty));
+        data.UserId = user.Id;
+        con.Connection.AccountInfo = await SkyblockBackEnd.LoadAccountInfo(user.Id);
+        con.Log($"User {user.Id} logged in with token");
+        var internalToken = tokenService.CreateToken(user.Id, user.Email ?? "");
+        await con.SendBack(data.Create("token", internalToken));
+        await data.SendBack(data.Create("debug", user.Id));
     }
 
     private static string NormalizeToken(string token)

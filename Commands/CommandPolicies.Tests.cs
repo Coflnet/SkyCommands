@@ -6,6 +6,9 @@ using Coflnet.Sky.Core;
 using Coflnet.Sky.Settings.Client.Api;
 using Coflnet.Sky.Settings.Client.Client;
 using Google.Apis.Auth;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Newtonsoft.Json;
 using NUnit.Framework;
@@ -57,6 +60,46 @@ public class CommandPoliciesTests
             Email = "reader@example.test",
             EmailVerified = true
         }));
+
+    private class LoginMessage : SocketMessageData
+    {
+        public string Token;
+        public override Task SendBack(MessageData data, bool cache = true)
+        {
+            if (data.Type == "token")
+                Token = data.GetAs<string>();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Test, NonParallelizable]
+    public async Task RenewedSessionKeepsAccountIdAndUsesCurrentEmail()
+    {
+        var user = new GoogleUser { Id = 42, Email = "new@example.test", CreatedAt = new DateTime(2025, 1, 1) };
+        var tokens = new TestTokenService(user);
+        var message = new LoginMessage
+        {
+            Connection = new SkyblockBackEnd(),
+            Data = JsonConvert.SerializeObject(tokens.CreateToken(user.Id, "old@example.test"))
+        };
+        var api = new Mock<ISettingsApi>();
+        api.Setup(a => a.GetSettingWithHttpInfoAsync("42", "accountInfo", 0, default))
+            .ReturnsAsync(new ApiResponse<string>(HttpStatusCode.NoContent, ""));
+        using var services = new ServiceCollection().AddSingleton<TokenService>(tokens)
+            .AddSingleton(new SettingsService(new ConfigurationManager(), NullLogger<SettingsService>.Instance, api.Object))
+            .BuildServiceProvider();
+        using var porter = new DiHandler.ServicePorter(services);
+        try
+        {
+            await new LoginWithToken().Execute(message);
+        }
+        finally
+        {
+            DiHandler.ResetProvider();
+        }
+        Assert.That(tokens.ValidateToken(message.Token).FindFirst("userId")?.Value, Is.EqualTo("42"));
+        Assert.That(tokens.GetEmailFromToken(message.Token), Is.EqualTo(user.Email));
+    }
 
     [TestCase(false)]
     [TestCase(true)]
