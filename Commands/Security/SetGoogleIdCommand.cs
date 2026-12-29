@@ -39,7 +39,7 @@ namespace Coflnet.Sky.Commands
                 var email = user.Email ?? token.Email;
                 if (string.IsNullOrWhiteSpace(email))
                     throw new CoflnetException("missing_email", "The Google token did not include an email address");
-                var internalToken = data.GetService<TokenService>().CreateToken(email);
+                var internalToken = data.GetService<TokenService>().CreateToken(user.Id, email);
                 await con.SendBack(data.Create("token", internalToken));
                 Console.WriteLine($"User {user.Id} logged in");
                 if (string.IsNullOrEmpty(accountInfo.Value.Locale))
